@@ -388,6 +388,8 @@ Per ulteriori informazioni sul formato dei comandi vedi il [capitolo finale](#es
 # nella conversione in epub é possibile selezionare anche -et, -ec, -el rispettivamente epub_template, epub_cover e epub_lua_filter se impostati ma la conversione é in formato diverso da epub vengono ingnorati
 # anche contemporaneamente
 \scripts\DocScript.py -n nome-nota-src.md output.pdf -y path/to/yaml/file.yaml -t path/to/template/file.tex -T "Custom Note Title"
+# -l e -el si possono ripetere: i filtri vengono applicati nell'ordine in cui sono scritti
+\scripts\DocScript.py -c output.pdf -l path/to/primo-filtro.lua -l path/to/secondo-filtro.lua
 ```
 
 ## Prioritá ed utilizzo dei config file
@@ -419,6 +421,27 @@ Durante la generazione dei documenti DocScript utilizza i vari path presenti nel
   - Anche se il file YAML contiene già un titolo, viene sovrascritto.
   - Se non è specificato, viene usato il titolo presente nello YAML.
   - Se anche quello manca, non viene aggiunto nulla.
+
+### 5. Più filtri Lua contemporaneamente
+
+Dalla versione `4.3.0` é possibile applicare più filtri Lua nella stessa conversione, in modo da tenerli separati per funzione (es. uno per la grafica, uno per la struttura del documento) senza doverli fondere in un unico file.
+
+- Nel `.conf` basta ripetere la riga `.lua` (o `.epub_lua`) una volta per ogni filtro:
+
+  ```python
+  .lua="config-files\default-book-filter.lua"
+  .lua="config-files\default-book-acts.lua"
+  ```
+
+- I filtri vengono passati a pandoc **nell'ordine in cui sono scritti**, quindi l'ordine conta: ogni filtro riceve il documento giá modificato da quelli precedenti.
+- Se nel `.conf` non c'é nessuna riga `.lua` viene usato il filtro di default. Appena se ne scrive una, il default non viene piú aggiunto: se serve ancora va scritto esplicitamente.
+- Da terminale `-l` e `-el` si possono ripetere. Se presenti, la lista passata da terminale **sostituisce** quella del `.conf` (non si somma).
+- I percorsi passati con `-l` / `-el` possono essere relativi alla cartella da cui si lancia il comando.
+- Nella conversione `.epub` vengono applicati prima i filtri `.lua` e poi i filtri `.epub_lua`, come in precedenza.
+
+> <span style="color: orange;">NOTA:</span> fino alla versione `4.2.x` veniva considerata solo l'ultima riga `.lua` del `.conf`. Se in un vecchio `.conf` sono presenti piú righe `.lua`, dopo l'aggiornamento verranno applicate **tutte**: controllare che siano davvero compatibili tra loro.
+
+> <span style="color: orange;">NOTA:</span> per il css dell'epub la chiave corretta é `.epub_temp`; viene accettata anche `.epub_templ`, che é quella scritta da `--init` e `--init-bank`.
 
 ## Linter e Link Fix Automatico
 

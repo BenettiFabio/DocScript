@@ -137,7 +137,11 @@ def main() -> None:
         "-t", "--template", metavar="TEMPLATE_NAME", help="Custom Template file"
     )
     parser.add_argument(
-        "-l", "--lua", metavar="LUA_NAME", help="Custom Lua Filter file"
+        "-l",
+        "--lua",
+        metavar="LUA_NAME",
+        action="append",
+        help="Custom Lua Filter file (repeatable, applied in order)",
     )
     parser.add_argument(
         "-p",
@@ -161,7 +165,8 @@ def main() -> None:
         "-el",
         "--epub-lua",
         metavar="EPUB_LUA_NAME",
-        help="Custom Lua Filter specific for epub files",
+        action="append",
+        help="Custom Lua Filter specific for epub files (repeatable, applied in order)",
     )
     parser.add_argument(
         "-T",

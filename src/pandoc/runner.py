@@ -99,9 +99,20 @@ def check_precondition() -> None:
             print("GNU FreeFonts installed.")
 
 
+def _lua_filter_args(filters: list[str]) -> list[str]:
+    """
+    One `--lua-filter path` pair for every filter, in the given order.
+    Pandoc applies the filters in the same order they appear on the command line.
+    """
+    args: list[str] = []
+    for luaf in filters:
+        args += ["--lua-filter", str(normalize_unc_path(str(luaf)))]
+    return args
+
+
 def execute_pandoc(
     tmpl: str,
-    luaf: str,
+    luaf: list[str],  # lua filters, applied in order
     pndo: str,
     src: Path,
     dst: Path,
@@ -110,7 +121,7 @@ def execute_pandoc(
     d_b: str,  # dir build finale
     epub_css: str,  # path to css   for epub conversion
     epub_cover: str,  # path to cover for epub conversion
-    epub_luaf: str,
+    epub_luaf: list[str],  # epub lua filters, applied in order
 ) -> None:
     """
     Convert the src path: vault/build/combined_notes.md,
@@ -149,8 +160,7 @@ def execute_pandoc(
                     str(normalize_unc_path(str(pndo))),
                     "--template",
                     str(normalize_unc_path(str(tmpl))),
-                    "--lua-filter",
-                    str(normalize_unc_path(str(luaf))),
+                    *_lua_filter_args(luaf),
                     "--resource-path",
                     str(normalize_unc_path(d_v)),
                     "--resource-path",
@@ -224,8 +234,7 @@ def execute_pandoc(
                 ]
 
                 cmd += [
-                    "--lua-filter",
-                    str(normalize_unc_path(str(epub_luaf))),
+                    *_lua_filter_args(epub_luaf),
                     "--mathml",
                 ]
                 if epub_css:
@@ -243,8 +252,7 @@ def execute_pandoc(
                 str(normalize_unc_path(str(src))),
                 "-o",
                 str(normalize_unc_path(str(out_path))),
-                "--lua-filter",
-                str(normalize_unc_path(str(luaf))),
+                *_lua_filter_args(luaf),
                 "--defaults",
                 str(normalize_unc_path(str(pndo))),
                 "--resource-path",
@@ -265,10 +273,7 @@ def execute_pandoc(
                     cmd.insert(2, "--pdf-engine=xelatex")
 
             else:  # .epub use different template
-                cmd += [
-                    "--lua-filter",
-                    str(normalize_unc_path(str(epub_luaf))),
-                ]
+                cmd += _lua_filter_args(epub_luaf)
 
                 if epub_css:
                     cmd += ["--css", str(normalize_unc_path(str(epub_css)))]

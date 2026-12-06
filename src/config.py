@@ -127,13 +127,14 @@ ACCEPTED_ASSETS_EXT_DEFAULT = [
 @dataclass
 class CustomPaths:
     custom_teml_path: str | None = None
-    custom_luaf_path: str | None = None
+    # Lua filters are lists: pandoc applies them in order (--lua-filter repeated)
+    custom_luaf_paths: list[str] | None = None
     custom_yaml_path: str | None = None
     custom_new_note_path: str | None = None
     custom_pandoc_opt_path: str | None = None
     custom_epub_temp_path: str | None = None
     custom_epub_cover_path: str | None = None
-    custom_epub_luaf_path: str | None = None
+    custom_epub_luaf_paths: list[str] | None = None
 
     def __post_init__(self) -> None:
         """
@@ -141,8 +142,8 @@ class CustomPaths:
         """
         if self.custom_teml_path is None:
             self.custom_teml_path = str(TEMPLATE_PATH)
-        if self.custom_luaf_path is None:
-            self.custom_luaf_path = str(LUA_FILTER_PATH)
+        if self.custom_luaf_paths is None:
+            self.custom_luaf_paths = [str(LUA_FILTER_PATH)]
         if self.custom_yaml_path is None:
             self.custom_yaml_path = str(YAML_PATH)
         if self.custom_new_note_path is None:
@@ -153,8 +154,8 @@ class CustomPaths:
             self.custom_epub_temp_path = str(EPUB_TEMPL_PATH)
         if self.custom_epub_cover_path is None:
             self.custom_epub_cover_path = str(EPUB_COVER_PATH)
-        if self.custom_epub_luaf_path is None:
-            self.custom_epub_luaf_path = str(EPUB_LUAF_PATH)
+        if self.custom_epub_luaf_paths is None:
+            self.custom_epub_luaf_paths = [str(EPUB_LUAF_PATH)]
 
 
 # Manage the list of ext of file in assets
@@ -176,8 +177,8 @@ class BuildOptions:
     title: str | None = None
     yaml: str | None = None
     template: str | None = None
-    lua: str | None = None
-    epub_lua: str | None = None
+    lua: list[str] | None = None
+    epub_lua: list[str] | None = None
     pandoc: str | None = None
     epub_templ: str | None = None
     epub_cover: str | None = None
@@ -218,6 +219,12 @@ def check_config_file(cfgCstmPath: CustomPaths, sstCstmXt=AssetsExtList) -> None
     Note:   CustomPaths has default values ​​in the constructor.
             This function only overrides paths specified in the .conf file.
             Unspecified paths retain their default values.
+
+            `.lua` and `.epub_lua` can be repeated: every line adds a filter
+            and pandoc applies them in the same order they are written.
+            The first line replaces the default filter.
+            `.epub_templ` is accepted as an alias of `.epub_temp`
+            (it is the key written by --init / --init-bank).
     """
 
     # check to see if you are in a database or personal vault
@@ -228,6 +235,10 @@ def check_config_file(cfgCstmPath: CustomPaths, sstCstmXt=AssetsExtList) -> None
 
     pattern_path = re.compile(r'^\.(\w+)\s*=\s*"([^"]+)"$')
     pattern_assets = re.compile(r"^\.(\w+)\s*=\s*(\[.*?\])$")
+
+    # Filters found in the .conf, in order (None = keep the default)
+    conf_luaf: list[str] | None = None
+    conf_epub_luaf: list[str] | None = None
 
     with open(config_path_to_use, encoding="utf-8") as conf_file:
         for line in conf_file:
@@ -249,19 +260,23 @@ def check_config_file(cfgCstmPath: CustomPaths, sstCstmXt=AssetsExtList) -> None
                 if key == "template":
                     cfgCstmPath.custom_teml_path = add_new_teml(path)
                 elif key == "lua":
-                    cfgCstmPath.custom_luaf_path = add_new_luaf(path)
+                    if conf_luaf is None:
+                        conf_luaf = []
+                    conf_luaf.append(add_new_luaf(path))
                 elif key == "yaml":
                     cfgCstmPath.custom_yaml_path = add_new_yaml(path)
                 elif key == "start":
                     cfgCstmPath.custom_new_note_path = add_new_start(path)
                 elif key == "pandoc":
                     cfgCstmPath.custom_pandoc_opt_path = add_new_yaml(path)
-                elif key == "epub_temp":
+                elif key in ("epub_temp", "epub_templ"):
                     cfgCstmPath.custom_epub_temp_path = add_new_css(path)
                 elif key == "epub_cover":
                     cfgCstmPath.custom_epub_cover_path = add_new_image(path)
                 elif key == "epub_lua":
-                    cfgCstmPath.custom_epub_luaf_path = add_new_luaf(path)
+                    if conf_epub_luaf is None:
+                        conf_epub_luaf = []
+                    conf_epub_luaf.append(add_new_luaf(path))
                 continue
 
             match = pattern_assets.match(line)
@@ -279,6 +294,11 @@ def check_config_file(cfgCstmPath: CustomPaths, sstCstmXt=AssetsExtList) -> None
                         pass
                 continue
 
+    if conf_luaf is not None:
+        cfgCstmPath.custom_luaf_paths = conf_luaf
+    if conf_epub_luaf is not None:
+        cfgCstmPath.custom_epub_luaf_paths = conf_epub_luaf
+
 
 def apply_build_overrides(
     cfgCstmPath: CustomPaths,
@@ -293,8 +313,9 @@ def apply_build_overrides(
     if buildOpts.template:
         cfgCstmPath.custom_teml_path = add_new_teml(buildOpts.template)
 
+    # -l / -el can be repeated: the CLI list replaces the .conf list
     if buildOpts.lua:
-        cfgCstmPath.custom_luaf_path = add_new_luaf(buildOpts.lua)
+        cfgCstmPath.custom_luaf_paths = [add_new_luaf(f) for f in buildOpts.lua]
 
     if buildOpts.yaml:
         cfgCstmPath.custom_yaml_path = add_new_yaml(buildOpts.yaml)
@@ -309,7 +330,9 @@ def apply_build_overrides(
         cfgCstmPath.custom_epub_cover_path = add_new_image(buildOpts.epub_cover)
 
     if buildOpts.epub_lua:
-        cfgCstmPath.custom_epub_luaf_path = add_new_luaf(buildOpts.epub_lua)
+        cfgCstmPath.custom_epub_luaf_paths = [
+            add_new_luaf(f) for f in buildOpts.epub_lua
+        ]
 
 
 def add_new_yaml(yamlFile: str | Path) -> str:
@@ -397,7 +420,8 @@ def add_new_luaf(luaFile: str | Path) -> str:
         print(f"Error: Input file '{lua_file}' not found.")
         sys.exit(1)
 
-    return lua_file
+    # Absolute path: pandoc runs from the build dir, a relative -l would break
+    return str(Path(lua_file).resolve())
 
 
 def add_new_start(startFile: str | Path) -> str:
@@ -1537,7 +1561,7 @@ def combine_and_execute(
         # ===============================
         execute_pandoc(
             str(normalize_unc_path(str(cfgCstmPath.custom_teml_path))),
-            str(normalize_unc_path(str(cfgCstmPath.custom_luaf_path))),
+            [str(normalize_unc_path(str(f))) for f in cfgCstmPath.custom_luaf_paths],
             str(normalize_unc_path(str(cfgCstmPath.custom_pandoc_opt_path))),
             safe_path(normalize_unc_path(str(unified))),
             safe_path(normalize_unc_path(str(dst_path))),
@@ -1546,7 +1570,10 @@ def combine_and_execute(
             str(normalize_unc_path(str(build_dir))),
             str(normalize_unc_path(str(cfgCstmPath.custom_epub_temp_path))),
             str(normalize_unc_path(str(cfgCstmPath.custom_epub_cover_path))),
-            str(normalize_unc_path(str(cfgCstmPath.custom_epub_luaf_path))),
+            [
+                str(normalize_unc_path(str(f)))
+                for f in cfgCstmPath.custom_epub_luaf_paths
+            ],
         )
 
     # 3b. Bank: stage → convert locally → copy back → cleanup
@@ -1578,7 +1605,12 @@ def combine_and_execute(
         #    doesn't need to know which custom file is in use) --
         print(f"3 - Copying config files... to {app_config}")
         shutil.copy2(str(cfgCstmPath.custom_teml_path), app_config / TEMPLATE_NAME)
-        shutil.copy2(str(cfgCstmPath.custom_luaf_path), app_config / LUA_FILTER_NAME)
+        # Lua filters keep their order with a numeric prefix
+        local_luaf = []
+        for i, luaf in enumerate(cfgCstmPath.custom_luaf_paths):
+            local_path = app_config / f"{i:02d}-{Path(luaf).name}"
+            shutil.copy2(str(luaf), local_path)
+            local_luaf.append(str(local_path))
         shutil.copy2(
             str(cfgCstmPath.custom_pandoc_opt_path), app_config / PANDOC_OPT_NAME
         )
@@ -1592,7 +1624,7 @@ def combine_and_execute(
 
         execute_pandoc(
             str(app_config / TEMPLATE_NAME),
-            str(app_config / LUA_FILTER_NAME),
+            local_luaf,
             str(app_config / PANDOC_OPT_NAME),
             local_unified,
             local_dst,
@@ -1601,7 +1633,7 @@ def combine_and_execute(
             str(app_build),
             str(app_config / EPUB_TEMPL_NAME),
             str(app_config / EPUB_COVER_NAME),
-            str(app_config / EPUB_LUAF_NAME),
+            [str(app_config / EPUB_LUAF_NAME)],
         )
 
         # -- Copy result back to bank build --

@@ -391,6 +391,8 @@ It is an executable that, regardless of where you are when it is launched, enter
 # in the conversion to epub it is also possible to select -et, -ec, -el respectively epub_template, epub_cover and epub_lua_filter if set but the conversion is in a format other than epub they are ignored
 # even simultaneously
 \scripts\DocScript.py -n source-note-name.md output.pdf -y path/to/yaml/file.yaml -t path/to/template/file.tex -T "Custom Note Title"
+# -l and -el can be repeated: filters are applied in the order they are written
+\scripts\DocScript.py -c output.pdf -l path/to/first-filter.lua -l path/to/second-filter.lua
 ```
 
 ## Priority and usage of configuration files
@@ -422,6 +424,27 @@ DocScript uses the various paths defined in the `.conf` file during document gen
   - It overrides any title defined inside the YAML file.
   - If not provided, the YAML title is used.
   - If neither exists, a fallback title is generated from the group or file name.
+
+### 5. Multiple Lua filters at once
+
+Since version `4.3.0` you can apply more than one Lua filter in the same conversion, so filters can stay separated by purpose (e.g. one for graphics, one for document structure) without merging them into a single file.
+
+- In `.conf`, repeat the `.lua` (or `.epub_lua`) line once for each filter:
+
+  ```python
+  .lua="config-files\default-book-filter.lua"
+  .lua="config-files\default-book-acts.lua"
+  ```
+
+- Filters are passed to pandoc **in the order they are written**, so order matters: each filter receives the document already changed by the previous ones.
+- If `.conf` has no `.lua` line, the default filter is used. As soon as you write one, the default is no longer added: if you still need it, list it explicitly.
+- From the terminal, `-l` and `-el` can be repeated. When given, the terminal list **replaces** the `.conf` list (it is not added to it).
+- Paths given with `-l` / `-el` can be relative to the folder you run the command from.
+- In `.epub` conversions the `.lua` filters are applied first, then the `.epub_lua` filters, as before.
+
+> <span style="color: orange;">NOTE:</span> up to version `4.2.x` only the last `.lua` line of `.conf` was used. If an old `.conf` contains several `.lua` lines, after the update **all** of them are applied: check that they really work together.
+
+> <span style="color: orange;">NOTE:</span> for the epub css the correct key is `.epub_temp`; `.epub_templ`, the key written by `--init` and `--init-bank`, is accepted too.
 
 ## Linter and Automatic Link Fix
 
