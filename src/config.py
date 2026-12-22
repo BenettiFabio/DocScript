@@ -334,6 +334,41 @@ def apply_build_overrides(
             add_new_luaf(f) for f in buildOpts.epub_lua
         ]
 
+    # Epub cover priority: -ec > .conf > `cover` in the yaml > default image
+    if cfgCstmPath.custom_epub_cover_path == str(EPUB_COVER_PATH):
+        yaml_cover = read_yaml_cover(str(cfgCstmPath.custom_yaml_path))
+        if yaml_cover:
+            cfgCstmPath.custom_epub_cover_path = yaml_cover
+
+
+def read_yaml_cover(yamlFile: str) -> str | None:
+    """
+    Return the absolute path of the image set as `cover` in the yaml,
+    None if the key is missing, empty or commented out.
+    The path is relative to the vault (or bank) folder.
+    """
+
+    if not os.path.exists(yamlFile):
+        return None
+
+    with open(yamlFile, encoding="utf-8") as f:
+        match = re.search(
+            r"""^cover:[ \t]*(?:'([^'\n]*)'|"([^"\n]*)"|([^\s#][^#\n]*))""",
+            f.read(),
+            re.MULTILINE,
+        )
+
+    value = next((g.strip() for g in match.groups() if g), "") if match else ""
+    if not value:
+        return None
+
+    cover = safe_path(_BANK_DIR if is_bank() else _VAULT_DIR, value)
+    if not cover.exists():
+        print(f"Warning: cover '{cover}' not found, the default one will be used.")
+        return None
+
+    return add_new_image(cover)
+
 
 def add_new_yaml(yamlFile: str | Path) -> str:
     """

@@ -446,6 +446,17 @@ Since version `4.3.0` you can apply more than one Lua filter in the same convers
 
 > <span style="color: orange;">NOTE:</span> for the epub css the correct key is `.epub_temp`; `.epub_templ`, the key written by `--init` and `--init-bank`, is accepted too.
 
+### 6. Cover
+
+- The cover can be set in the YAML with the `cover` key, path relative to the `vault/` folder:
+
+  ```yaml
+  cover: 'assets/books/book-name/cover.jpg'
+  ```
+
+- For `.epub` the priority is: `-ec`, then `.epub_cover` in `.conf`, then `cover` in the YAML, then the default image.
+- For `.pdf` the cover is added only if the template uses the `$cover$` variable.
+
 ## Linter and Automatic Link Fix
 
 ### Linter

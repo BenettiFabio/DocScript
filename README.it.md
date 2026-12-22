@@ -443,6 +443,17 @@ Dalla versione `4.3.0` é possibile applicare più filtri Lua nella stessa conve
 
 > <span style="color: orange;">NOTA:</span> per il css dell'epub la chiave corretta é `.epub_temp`; viene accettata anche `.epub_templ`, che é quella scritta da `--init` e `--init-bank`.
 
+### 6. Copertina
+
+- Nello YAML si puó indicare la copertina con la chiave `cover`, percorso a partire dalla cartella `vault/`:
+
+  ```yaml
+  cover: 'assets/libri/nome-libro/cover.jpg'
+  ```
+
+- Per l'`.epub` l'ordine di prioritá é: `-ec`, poi `.epub_cover` nel `.conf`, poi `cover` nello YAML, poi l'immagine di default.
+- Per il `.pdf` la copertina compare solo se il template usa la variabile `$cover$`.
+
 ## Linter e Link Fix Automatico
 
 ### Linter
