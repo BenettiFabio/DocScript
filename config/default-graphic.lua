@@ -4,6 +4,10 @@
 
 function Span(el)
   local stylestr = el.attributes.style or ""
+  -- span senza stile (es. ancora []{#id}): lascialo a pandoc, che crea \label{id}
+  if stylestr == "" and not el.classes:includes("underline") then
+    return nil
+  end
   stylestr = stylestr:gsub("%s+", " ")  -- Normalizza spazi
 
   -- Estrazione proprietà CSS
@@ -44,6 +48,10 @@ function Span(el)
       inner = "\\underline{" .. inner .. "}"
     end
 
+    -- mantieni l'eventuale ancora dello span
+    if el.identifier and el.identifier ~= "" then
+      inner = "\\phantomsection\\label{" .. el.identifier .. "}" .. inner
+    end
     return pandoc.RawInline("latex", inner)
   else
     -- In altri formati (HTML, ecc.) non alteriamo l'output
@@ -146,7 +154,7 @@ function Div(el)
       table.insert(el.content, pandoc.RawBlock('latex', '\\end{center}'))
       return el.content
     else
-      -- Se non Latex (quindi epub) lascia il div intatto
+      -- Se non Latex (quindi epub) lascia il div cosí com'é
       return el
     end
 
@@ -155,7 +163,7 @@ function Div(el)
     if FORMAT:match("^latex") then
       return pandoc.RawBlock('latex', '\\newpage')
     else
-      -- se epub puó rimanere intatto
+      -- se epub puó rimanere cosí com'é 
       return el
     end
 
@@ -182,192 +190,277 @@ function Para(el)
 end
 
 -- Gestione della larghezza delle Tabelle
-function Table(el)
-  local numCols = #el.colspecs
-  
-  if numCols == 0 then
-    return el
+--
+-- Algoritmo "auto layout" (come i browser):
+--   * per ogni colonna si misura il minimo (parola più lunga) e il naturale
+--     (riga più lunga senza andare a capo), in caratteri;
+--   * le celle unite (col_span > 1) distribuiscono il loro fabbisogno sulle
+--     colonne che coprono;
+--   * se la tabella ci sta, ogni colonna prende la sua larghezza naturale
+--     (tabella compatta, non a tutta pagina);
+--   * altrimenti ogni colonna riceve il suo minimo e lo spazio rimasto va alle
+--     colonne in proporzione al testo che devono ancora contenere: una colonna
+--     con una o due parole resta stretta, la descrizione lunga prende il resto.
+-- Gli identificatori lunghi con '_' (ICC_SET_USER_ENABLED) possono andare a
+-- capo dopo '_' invece di sbordare nella colonna accanto.
+
+local LINE_CHARS = 92   -- caratteri (10pt) che stanno in \linewidth
+local CELL_PAD = 1.5    -- margine di sicurezza per colonna, in caratteri
+local BOLD = 1.15       -- il grassetto è più largo
+local SEP_CHARS = 2     -- spazio fra colonne (2*\tabcolsep) in caratteri
+local LONG_CELL = 30     -- una cella con una riga più lunga rende la tabella "di testo" (tutta larghezza)
+local DESC_LABEL = 0.17   -- larghezza colonna etichetta delle tabelle "Description:"
+local US_WORD = 18      -- oltre questa lunghezza una parola con '_' può spezzarsi
+
+-- '<br>' nelle celle delle pipe table -> a capo vero
+function RawInline(el)
+  if el.format == "html" and el.text:match("^<[bB][rR]%s*/?>$") then
+    return pandoc.LineBreak()
   end
-  
-  local function getCellText(cell)
-    local text = ""
-    for _, block in ipairs(cell.contents) do
-      if block.t == "Plain" or block.t == "Para" then
-        for _, inline in ipairs(block.content) do
-          if inline.t == "Str" then
-            text = text .. inline.text
-          elseif inline.t == "Space" then
-            text = text .. " "
-          elseif inline.t == "Code" then
-            text = text .. inline.text
+end
+
+local function ulen(s)
+  return utf8.len(s) or #s
+end
+
+-- larghezza stimata in caratteri "medi": maiuscole e '_' sono più larghe
+local function twidth(s)
+  local _, up = s:gsub("[A-Z_]", "")
+  return ulen(s) + 0.35 * up
+end
+
+-- misura una cella: lunghezza della riga più lunga e della parola più lunga
+local function measureCell(blocks)
+  local maxLine, maxWord, line, word = 0, 0, 0, 0
+  local scale = 1
+
+  local function endWord()
+    if word > maxWord then maxWord = word end
+    word = 0
+  end
+  local function endLine()
+    endWord()
+    if line > maxLine then maxLine = line end
+    line = 0
+  end
+  local function addWord(len, eff)
+    word = word + (eff or len) * scale
+    line = line + len * scale
+  end
+
+  local inlines, blocksF
+  function inlines(list)
+    for _, il in ipairs(list) do
+      local t = il.t
+      if t == "Str" then
+        local len = twidth(il.text)
+        local eff = len
+        if il.text:find("_") and ulen(il.text) > US_WORD then
+          local seg = 0
+          for p in il.text:gmatch("[^_]+") do seg = math.max(seg, twidth(p) + 1) end
+          eff = math.max(seg, US_WORD)
+        end
+        addWord(len, eff)
+      elseif t == "Space" or t == "SoftBreak" then
+        endWord(); line = line + 1
+      elseif t == "LineBreak" then
+        endLine()
+      elseif t == "Code" then
+        addWord(twidth(il.text))
+      elseif t == "Math" then
+        local s = il.text:gsub("\\math%a+", ""):gsub("\\%a+", "x"):gsub("[{}%s]", "")
+        if il.mathtype == "DisplayMath" then
+          -- formula centrata su una riga sua: la colonna diventa "di testo"
+          -- (larga), così la centratura si vede
+          endLine()
+          word = math.ceil(ulen(s) * 0.8)
+          line = math.max(word, LONG_CELL + 1)
+          endLine()
+        else
+          addWord(math.ceil(ulen(s) * 0.8))
+        end
+      elseif t == "RawInline" then
+        if il.format == "latex" then
+          local s = il.text:gsub("\\%a+", ""):gsub("[{}]", "")
+          for w in s:gmatch("%S+") do addWord(ulen(w)); endWord(); line = line + 1 end
+        end
+      elseif t == "Strong" then
+        local old = scale; scale = BOLD; inlines(il.content); scale = old
+      elseif il.content then
+        inlines(il.content)
+      end
+    end
+  end
+  function blocksF(list)
+    for _, b in ipairs(list) do
+      if b.t == "Plain" or b.t == "Para" then
+        inlines(b.content); endLine()
+      elseif b.t == "CodeBlock" then
+        for l in (b.text .. "\n"):gmatch("([^\n]*)\n") do
+          line = ulen(l); word = line; endLine()
+        end
+      elseif b.t == "BulletList" or b.t == "OrderedList" then
+        for _, item in ipairs(b.content) do line = 2; blocksF(item) end
+      elseif b.t == "LineBlock" then
+        for _, l in ipairs(b.content) do inlines(l); endLine() end
+      elseif b.content and type(b.content) == "table" then
+        blocksF(b.content)
+      end
+    end
+  end
+
+  blocksF(blocks)
+  endLine()
+  return maxLine, maxWord
+end
+
+-- inserisce un punto di a capo dopo ogni '_' (solo LaTeX)
+local function breakableUnderscores(el)
+  return pandoc.walk_block(el, {
+    Str = function(s)
+      if not s.text:find("_") or ulen(s.text) <= US_WORD then return nil end
+      local out = pandoc.List()
+      local parts = {}
+      for p in (s.text .. "_"):gmatch("([^_]*)_") do table.insert(parts, p) end
+      for i, p in ipairs(parts) do
+        if p ~= "" then out:insert(pandoc.Str(p)) end
+        if i < #parts then out:insert(pandoc.RawInline("latex", "\\_\\allowbreak{}")) end
+      end
+      return out
+    end
+  })
+end
+
+function Table(el)
+  local n = #el.colspecs
+  if n == 0 then return el end
+
+  local minC, maxC, spanned = {}, {}, {}
+  for i = 1, n do minC[i] = 1; maxC[i] = 1 end
+
+  -- scorre le righe tenendo conto delle celle unite (row_span / col_span)
+  local function scan(rows, occupied, base)
+    for r, row in ipairs(rows) do
+      local c = 1
+      for _, cell in ipairs(row.cells) do
+        while occupied[(base + r) .. ":" .. c] do c = c + 1 end
+        local rs, cs = cell.row_span or 1, cell.col_span or 1
+        for a = 0, rs - 1 do
+          for b = 0, cs - 1 do occupied[(base + r + a) .. ":" .. (c + b)] = true end
+        end
+        if c <= n then
+          local ml, mw = measureCell(cell.contents)
+          if cs == 1 then
+            minC[c] = math.max(minC[c], mw)
+            maxC[c] = math.max(maxC[c], ml)
+          else
+            table.insert(spanned, { c = c, cs = math.min(cs, n - c + 1), ml = ml, mw = mw })
           end
         end
+        c = c + cs
       end
     end
-    return text
+    return base + #rows
   end
-  
-  -- 1. Inizializzazione e tracciamento della lunghezza
-  local maxWordLength = {}
-  local totalTextLength = {}
-  local maxCellLength = {} -- Lunghezza massima di una singola cella (riga)
-  
-  for i = 1, numCols do
-    maxWordLength[i] = 0
-    totalTextLength[i] = 0
-    maxCellLength[i] = 0
-  end
-  
-  -- Analisi
-  local function analyzeContent(rows)
-    for _, row in ipairs(rows) do
-      for colIdx, cell in ipairs(row.cells) do
-        local text = getCellText(cell)
-        local textLength = #text
 
-        totalTextLength[colIdx] = totalTextLength[colIdx] + textLength
-        
-        -- Aggiorna la lunghezza della cella più lunga in questa colonna
-        maxCellLength[colIdx] = math.max(maxCellLength[colIdx], textLength) 
-        
-        for word in text:gmatch("%S+") do
-          maxWordLength[colIdx] = math.max(maxWordLength[colIdx], #word)
+  local occupied, base = {}, 0
+  if el.head and el.head.rows then base = scan(el.head.rows, occupied, base) end
+  for _, tb in ipairs(el.bodies) do
+    base = scan(tb.head, occupied, base)
+    base = scan(tb.body, occupied, base)
+  end
+  if el.foot and el.foot.rows then scan(el.foot.rows, occupied, base) end
+
+  -- le celle unite chiedono spazio alle colonne che coprono
+  for _, s in ipairs(spanned) do
+    local sepIn = SEP_CHARS * (s.cs - 1)
+    local sumMin, sumMax = 0, 0
+    for k = s.c, s.c + s.cs - 1 do sumMin = sumMin + minC[k]; sumMax = sumMax + maxC[k] end
+    if s.mw > sumMin + sepIn then
+      local add = (s.mw - sumMin - sepIn) / s.cs
+      for k = s.c, s.c + s.cs - 1 do minC[k] = minC[k] + add end
+    end
+    if s.ml > sumMax + sepIn then
+      local add = (s.ml - sumMax - sepIn) / s.cs
+      for k = s.c, s.c + s.cs - 1 do maxC[k] = maxC[k] + add end
+    end
+  end
+
+  local avail = LINE_CHARS - SEP_CHARS * n
+  local sumMin, sumMax = 0, 0
+  for i = 1, n do
+    minC[i] = minC[i] + CELL_PAD; maxC[i] = maxC[i] + CELL_PAD
+    if maxC[i] < minC[i] then maxC[i] = minC[i] end
+    sumMin = sumMin + minC[i]; sumMax = sumMax + maxC[i]
+  end
+
+  local w = {}
+  -- tabella "di testo" (almeno una cella con una riga lunga): a tutta larghezza,
+  -- come le descrizioni; le tabelle con solo celle brevi (pacchetti comando,
+  -- bit) restano compatte per leggerle a colpo d'occhio
+  local textual = false
+  for i = 1, n do
+    if maxC[i] - CELL_PAD > LONG_CELL then textual = true end
+  end
+  -- tabelle pacchetto (intestazione Field | Value | Byte): sempre compatte
+  local hr = el.head and el.head.rows and el.head.rows[1]
+  if hr and #hr.cells >= 1 and pandoc.utils.stringify(hr.cells[1].contents) == "Field" then
+    textual = false
+  end
+
+  if sumMax <= avail and textual then
+    -- lo spazio in più va solo alle colonne di testo lungo
+    local extra, sumLong = avail - sumMax, 0
+    for i = 1, n do
+      if maxC[i] - CELL_PAD > LONG_CELL then sumLong = sumLong + maxC[i] end
+    end
+    for i = 1, n do
+      w[i] = maxC[i]
+      if maxC[i] - CELL_PAD > LONG_CELL then w[i] = w[i] + extra * maxC[i] / sumLong end
+    end
+  elseif sumMax <= avail then
+    for i = 1, n do w[i] = maxC[i] end
+  elseif sumMin >= avail then
+    for i = 1, n do w[i] = minC[i] * avail / sumMin end
+  else
+    local rest, slack = avail - sumMin, sumMax - sumMin
+    for i = 1, n do w[i] = minC[i] + rest * (maxC[i] - minC[i]) / slack end
+  end
+
+  for i = 1, n do
+    el.colspecs[i] = { el.colspecs[i][1], w[i] / avail }
+  end
+
+  -- Description dei comandi: stessa colonna etichetta in tutto il documento
+  if n == 2 and el.bodies[1] and el.bodies[1].body[1] then
+    local first = pandoc.utils.stringify(el.bodies[1].body[1].cells[1].contents)
+    if first == "Description:" then
+      el.colspecs[1] = { el.colspecs[1][1], DESC_LABEL }
+      el.colspecs[2] = { el.colspecs[2][1], 1 - DESC_LABEL }
+    end
+  end
+
+  if FORMAT:match("latex") then
+    el = breakableUnderscores(el)
+    -- $$..$$ nelle celle: pandoc le scrive inline (\(..\)) nelle celle
+    -- semplici; le rendiamo una riga a sé, centrata, come i blocchi $$
+    el = el:walk({
+      -- ancora vuota []{#id}: a inizio cella \phantomsection crea una riga in
+      -- più (il testo finisce sotto le altre colonne); \leavevmode lo evita
+      Span = function(s)
+        if s.identifier ~= "" and #s.content == 0 then
+          return pandoc.RawInline("latex",
+            "\\leavevmode\\phantomsection\\label{" .. s.identifier .. "}")
+        end
+      end,
+      Math = function(m)
+        if m.mathtype == "DisplayMath" then
+          return pandoc.RawInline("latex",
+            "\\par{\\centering\\vspace{2pt}$\\displaystyle " .. m.text .. "$\\par}")
         end
       end
-    end
+    })
   end
-
-  if el.head and el.head.rows then analyzeContent(el.head.rows) end
-  for _, tbody in ipairs(el.bodies) do analyzeContent(tbody.body) end
-  
-  -- 2. Verifica della "Semplicità Orrizzontale"
-  
-  local totalRequiredWidth = 0
-  local CHAR_TO_PERCENT = 0.01 -- Stima conservativa: 1% di larghezza per 10 caratteri
-  local MARGIN_PER_COL = 0.03  -- Margine di sicurezza per colonna
-  
-  for i = 1, numCols do
-    -- Stima la larghezza necessaria basata sulla cella più lunga
-    local required = maxCellLength[i] * CHAR_TO_PERCENT 
-    totalRequiredWidth = totalRequiredWidth + required + MARGIN_PER_COL
-  end
-
-  -- Soglia di attivazione: Se la larghezza richiesta è inferiore al 95% dello spazio totale
-  local MAX_SAFE_WIDTH = 0.95
-  local isNarrowEnough = totalRequiredWidth < MAX_SAFE_WIDTH
-  
-  -- === LOGICA DI USCITA: Se è abbastanza stretta, usa la logica fissa/equa ===
-  if isNarrowEnough and numCols > 1 then
-    
-    -- Applico una logica di distribuzione fissa con % bloccate
-    local spaceForContent = 0.6
-    local spaceForLast = 0.4
-    
-    if numCols == 2 then
-      spaceForContent = 0.3 
-      spaceForLast = 0.7
-    elseif numCols == 3 then
-      spaceForContent = 0.5
-      spaceForLast = 0.5
-    end
-    
-    local contentColWidth = (numCols > 1) and (spaceForContent / (numCols - 1)) or spaceForContent
-    
-    for i = 1, numCols - 1 do
-      el.colspecs[i] = {el.colspecs[i][1], contentColWidth}
-    end
-    
-    el.colspecs[numCols] = {el.colspecs[numCols][1], spaceForLast}
-    
-    return el -- Uscita immediata: non c'è bisogno del calcolo dinamico
-  end
-  -- ==========================================================================
-
-  -- 3. Continua con la Logica di Equilibrio (Se è troppo larga o sbilanciata)
-  
-  local minContent = totalTextLength[1]
-  local maxContent = totalTextLength[1]
-  
-  for i = 2, numCols do
-    if totalTextLength[i] < minContent then
-      minContent = totalTextLength[i]
-    end
-    if totalTextLength[i] > maxContent then
-      maxContent = totalTextLength[i]
-    end
-  end
-  
-  -- Margine di sicurezza
-  local marginPerCol = 0.02
-  local totalMargin = marginPerCol * (numCols - 1)
-  local availableSpace = 1.0 - totalMargin
-  
-  -- Soglia di bilanciamento (per tabelle dinamiche/complesse)
-  -- se la colonna piú larga ha almeno il 30% in piu' di testo delle altre -> considero "sbilanciata"
-  local BALANCE_THRESHOLD = 0.30 
-  local differenceIsSignificant = (maxContent - minContent) > (maxContent * BALANCE_THRESHOLD)
-  
-  -- === LOGICA DI EQUILIBRIO: DISTRIBUZIONE EQUA ===
-  if not differenceIsSignificant and numCols > 1 then
-    local equalWidth = availableSpace / numCols
-    for i = 1, numCols do
-      el.colspecs[i] = {el.colspecs[i][1], equalWidth}
-    end
-    return el
-  end
-  -- ===============================================
-  
-  -- 4. Logica Colonna Larga (Solo se la tabella è troppo larga E sbilanciata)
-  
-  local maxContentCol = 1
-  for i = 2, numCols do
-    if totalTextLength[i] > totalTextLength[maxContentCol] then
-      maxContentCol = i
-    end
-  end
-  
-  -- Calcola larghezza fissa per colonne piccole
-  local fixedWidths = {}
-  local totalFixed = 0
-  
-  local CHAR_WIDTH_COEFF = 0.005  
-  local MIN_WIDTH = 0.10
-  local MAX_FIXED_WIDTH = 0.35 
-
-  for i = 1, numCols do
-    if i ~= maxContentCol then
-      -- 1. Stima basata sulla quantità totale di testo nella colonna
-      local estimated_width = totalTextLength[i] * CHAR_WIDTH_COEFF
-      
-      -- 2. Assicurati che rispetti i limiti generosi
-      local width = math.max(MIN_WIDTH, math.min(MAX_FIXED_WIDTH, estimated_width))
-      
-      -- 3. Garanzia per la parola più lunga
-      width = math.max(width, maxWordLength[i] * 0.008 + 0.06)
-      
-      fixedWidths[i] = width
-      totalFixed = totalFixed + width
-    end
-  end
-  
-  local wideWidth = availableSpace - totalFixed
-  
-  -- 5. Applicazione delle Larghezze
-  if wideWidth < 0.25 then
-    local equalWidth = availableSpace / numCols
-    for i = 1, numCols do
-      el.colspecs[i] = {el.colspecs[i][1], equalWidth}
-    end
-  else
-    for i = 1, numCols do
-      if i == maxContentCol then
-        el.colspecs[i] = {el.colspecs[i][1], wideWidth}
-      else
-        el.colspecs[i] = {el.colspecs[i][1], fixedWidths[i]}
-      end
-    end
-  end
-  
   return el
 end
 
