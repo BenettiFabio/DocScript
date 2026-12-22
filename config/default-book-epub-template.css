@@ -1,62 +1,38 @@
 /* =============================================================
    STYLESHEET LIBRO / NARRATIVA (EPUB)
 
-   Toggle di stile: nel blocco :root sotto e' attivo di default il
-   tema CLASSICO. Per passare al tema MODERNO, commenta il blocco
-   "CLASSICO" e scommenta il blocco "MODERNO".
+   Niente variabili CSS (:root, var(--...)): i lettori e-ink come i
+   Kobo non le supportano e possono scartare le regole che le usano,
+   o l'intero foglio. Qui solo valori scritti per esteso.
 
-   Il default (classico) e' coerente con 
-   default-book-pdf-template.tex, che usa lo stile
-   classico quando non passi --metadata style-modern=true.
+   Tema attivo: CLASSICO, coerente con default-book-pdf-template.tex.
+   Per il tema MODERNO togli il commento al blocco in fondo al file.
    ============================================================= */
 
-:root {
-  /* --- CLASSICO (default) --- */
-  --font-body: Georgia, 'EB Garamond', 'Palatino Linotype', serif;
-  /* --font-body: serif; */
-  --font-heading: 'EB Garamond', Georgia, serif;
-  /* --font-heading: serif; */
-  --heading-transform: none;
-  --heading-align: center;
-  --heading-style: italic;
-  --scene-break-glyph: '*   *   *';
-  --body-size: 1em;
-  --line-height: 1.5;
-
-  /* --- MODERNO: scommenta questo blocco e commenta quello sopra ---
-  --font-body: "Helvetica Neue", Arial, sans-serif;
-  --font-heading: "Helvetica Neue", Arial, sans-serif;
-  --heading-transform: uppercase;
-  --heading-align: left;
-  --heading-style: normal;
-  --scene-break-glyph: "\2022\A0 \A0 \2022\A0 \A0 \2022"; -- • • •
-  --body-size: 1em;
-  --line-height: 1.6;
-  */
-}
-
 html {
-  font-family: var(--font-body);
-  font-size: var(--body-size);
-  line-height: var(--line-height);
+  font-family: Georgia, 'EB Garamond', 'Palatino Linotype', serif;
+  font-size: 1em;
+  line-height: 1.5;
 }
 body {
   margin: 0;
   padding: 0;
-  font-family: var(--font-body);
+  font-family: Georgia, 'EB Garamond', 'Palatino Linotype', serif;
   font-size: 1em;
-  line-height: var(--line-height);
+  line-height: 1.5;
   text-align: justify;
   hyphens: auto;
   -webkit-hyphens: auto;
+  -epub-hyphens: auto;
+  adobe-hyphenate: auto;
 }
 
 /* Titolo capitolo: Pandoc genera <h1> per i capitoli in EPUB */
 h1 {
-  font-family: var(--font-heading);
-  font-style: var(--heading-style);
-  text-transform: var(--heading-transform);
-  text-align: var(--heading-align);
+  font-family: 'EB Garamond', Georgia, serif;
+  font-style: italic;
+  text-transform: none;
+  text-align: center;
   font-weight: 700;
   font-size: 1.8em;
   margin-top: 3em;
@@ -69,13 +45,22 @@ h1 {
 
 h2,
 h3 {
-  font-family: var(--font-heading);
-  text-align: var(--heading-align);
+  font-family: 'EB Garamond', Georgia, serif;
+  text-align: center;
 }
 
+/* Giustificato ripetuto sul <p>: alcuni lettori azzerano quello del body.
+   La sillabazione vera la fa default-book-hyphen.lua (trattini morbidi). */
 p {
   margin: 0;
   text-indent: 1.2em;
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  -epub-hyphens: auto;
+  adobe-hyphenate: auto;
+  orphans: 2;
+  widows: 2;
 }
 
 /* Niente rientro dopo un titolo o dopo un separatore di scena */
@@ -94,8 +79,54 @@ h3 + p,
   letter-spacing: 0.2em;
 }
 
-.scene-break::before {
-  content: var(--scene-break-glyph);
+.scene-break:before {
+  content: '*\00A0\00A0 *\00A0\00A0 *';
+}
+
+/* Blocco centrato (lettera/documento): usato da {:.centered} via lua filter */
+.centered {
+  text-align: center;
+  text-indent: 0;
+  margin: 1.5em 0;
+}
+
+/* Pandoc mette i paragrafi dei blocchi centrati in <p>: senza questa
+   regola ereditano rientro e giustificato del testo e appaiono spostati
+   a sinistra. */
+.centered p,
+.documento-case p {
+  text-indent: 0;
+  text-align: inherit;
+  hyphens: none;
+  -webkit-hyphens: none;
+  -epub-hyphens: none;
+  adobe-hyphenate: none;
+}
+
+/* Blocco report: compatto, a sinistra come nel PDF. Le righe lunghe
+   rientrano dalla seconda in poi, cosi' ogni campo si distingue senza
+   spazio in mezzo. */
+.documento-case {
+  text-align: left;
+  font-size: 0.95em;
+  line-height: 1.3;
+  margin: 1em 0 1em 0.8em;
+}
+
+.documento-case .intestazione,
+.documento-case .corpo {
+  margin: 0;
+  padding: 0;
+}
+
+.documento-case p {
+  text-align: left;
+  text-indent: -1em;
+  margin: 0 0 0.15em 1em;
+}
+
+.documento-case .corpo {
+  font-style: italic;
 }
 
 blockquote {
@@ -107,3 +138,73 @@ a {
   color: inherit;
   text-decoration: none;
 }
+
+/* Pagina di divisione per Atto: generata da default-book-acts.lua
+   da ::: {.atto numero="I" titolo="..."} -> <h1 class="atto"> in un
+   file/pagina a se' (Pandoc divide l'EPUB a ogni titolo di livello 1). */
+h1.atto,
+section.atto > h1 {
+  font-style: normal;
+  font-weight: normal;
+  text-align: center;
+  text-transform: none;
+  margin-top: 35%;
+  margin-bottom: 0;
+}
+
+.atto-numero {
+  display: block;
+  font-size: 0.6em;
+  font-variant: small-caps;
+  letter-spacing: 0.15em;
+}
+
+/* ": " serve solo all'indice dell'EPUB; nella pagina l'atto va a capo */
+.atto-sep {
+  display: none;
+}
+
+.atto-titolo {
+  display: block;
+  margin-top: 0.8em;
+  font-style: italic;
+}
+
+/* Note a pie' di pagina: generate da default-book-notes.lua da testo^[nota].
+   Il richiamo e' un asterisco (*, **) e la nota sta subito sotto il
+   paragrafo. I lettori che supportano epub:type="footnote" la mostrano
+   come popup e la nascondono nel flusso del testo. */
+a.nota-rif {
+  vertical-align: super;
+  font-size: 0.75em;
+  line-height: 0;
+  text-decoration: none;
+  color: inherit;
+}
+
+aside.nota {
+  font-size: 0.85em;
+  line-height: 1.35;
+  margin: 0.4em 0 0.8em 1.2em;
+}
+
+aside.nota p {
+  text-indent: 0;
+}
+
+a.nota-simbolo {
+  text-decoration: none;
+  color: inherit;
+}
+
+/* Dopo una nota il paragrafo successivo riprende normalmente */
+aside.nota + p {
+  text-indent: 1.2em;
+}
+
+/* --- TEMA MODERNO: togli questa riga e quella di chiusura in fondo ---
+html, body { font-family: "Helvetica Neue", Arial, sans-serif; line-height: 1.6; }
+h1, h2, h3 { font-family: "Helvetica Neue", Arial, sans-serif; text-align: left; }
+h1 { font-style: normal; text-transform: uppercase; }
+.scene-break:before { content: '\2022\00A0\00A0 \2022\00A0\00A0 \2022'; }
+--- fine tema moderno --- */
