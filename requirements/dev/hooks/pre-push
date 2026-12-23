@@ -1,0 +1,56 @@
+#!/bin/bash
+# Blocks the push if a new commit does not follow the version rules:
+# - title "[vX.Y.Z] text", with the same version as src/version.py
+# - version greater than the previous commit (merges can keep the same one)
+# Commits already on the remote are not checked.
+
+VERSION_FILE="src/version.py"
+REMOTE=$1
+ZERO=$(git hash-object --stdin < /dev/null | tr '0-9a-f' '0')
+errors=0
+
+version_at() {
+    git show "$1:$VERSION_FILE" 2>/dev/null |
+        sed -n 's/^DOCSCRIPT_VERSION = "\([^"]*\)".*/\1/p' | head -n 1
+}
+
+report() {
+    echo "  $(git log -1 --format='%h %s' "$1")" >&2
+    echo "    -> $2" >&2
+    errors=$((errors + 1))
+}
+
+while read -r _ local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "$ZERO" ] && continue          # branch deleted
+    [[ "$remote_ref" == refs/tags/* ]] && continue  # release tags
+
+    if [ "$remote_sha" != "$ZERO" ] && git cat-file -e "$remote_sha" 2>/dev/null; then
+        range=("$remote_sha..$local_sha")
+    else
+        range=("$local_sha")
+    fi
+
+    for commit in $(git rev-list --reverse "${range[@]}" --not --remotes="$REMOTE"); do
+        title=$(git log -1 --format=%s "$commit")
+        version=$(version_at "$commit")
+        parents=$(git log -1 --format=%P "$commit")
+
+        if [[ ! "$title" =~ ^\[v([0-9]+\.[0-9]+\.[0-9]+)\]\ +[^[:space:]] ]]; then
+            report "$commit" "the title must be '[v$version] text'"
+        elif [ "${BASH_REMATCH[1]}" != "$version" ]; then
+            report "$commit" "$VERSION_FILE says $version"
+        elif [ -n "$parents" ] && [[ "$parents" != *" "* ]]; then
+            previous=$(version_at "$parents")
+            newest=$(printf '%s\n%s\n' "$previous" "$version" | sort -V | tail -n 1)
+            if [ "$previous" = "$version" ] || [ "$newest" != "$version" ]; then
+                report "$commit" "the version must be greater than $previous"
+            fi
+        fi
+    done
+done
+
+if [ "$errors" -gt 0 ]; then
+    echo "=== [Git Hook] Push blocked: $errors commit(s) to fix ===" >&2
+    echo "Are the hooks installed? python requirements/dev/set-DocScript-hooks.py" >&2
+    exit 1
+fi

@@ -200,7 +200,9 @@ def execute_pandoc(
                 elif output_ext == ".tex" and tex_path != out_path:
                     shutil.copy2(tex_path, out_path)
 
-                # Clean the build dir
+                # Clean the build dir: only the artifacts of this document.
+                # Match the exact stem, a prefix would also delete the user's
+                # files (e.g. 'Book-v1.pdf' while building 'Book.pdf').
                 folder = tex_path.parent
                 filename = tex_path.stem  # es. 'file' from 'file.tex'
                 allowed = {
@@ -211,7 +213,10 @@ def execute_pandoc(
                 for item in folder.iterdir():
                     if (
                         item.is_file()
-                        and item.name.startswith(filename)
+                        and (
+                            item.stem == filename
+                            or item.name == f"{filename}.synctex.gz"
+                        )
                         and item.name not in allowed
                     ):
                         print(f"remove: {item}")
@@ -233,7 +238,9 @@ def execute_pandoc(
                     str(normalize_unc_path(d_b)),
                 ]
 
+                # Same order as the local branch: .lua filters, then .epub_lua
                 cmd += [
+                    *_lua_filter_args(luaf),
                     *_lua_filter_args(epub_luaf),
                     "--mathml",
                 ]

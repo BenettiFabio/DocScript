@@ -1,5 +1,5 @@
 import os
-import shutil
+import subprocess
 import sys
 
 
@@ -9,14 +9,19 @@ def setup_hooks():
     # Define the source of hook files (the 'hooks' folder inside 'dev/')
     hooks_source_dir = os.path.join(current_script_dir, "hooks")
 
-    # dev/ -> requirements/ -> DocScript/ -> MyDocumentation/
-    requirements_dir = os.path.dirname(current_script_dir)
-    submodule_root_dir = os.path.dirname(requirements_dir)
-    main_project_dir = os.path.dirname(submodule_root_dir)
-
-    # Define the destination path inside the main project's .git
-    git_hooks_dest = os.path.join(
-        main_project_dir, ".git", "modules", "DocScript", "hooks"
+    # Ask git for the hooks folder: it works both for the submodule and for a
+    # standalone clone of DocScript
+    result = subprocess.run(
+        ["git", "rev-parse", "--git-path", "hooks"],
+        cwd=current_script_dir,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        print(f"Error: git repository not found:\n   {result.stderr.strip()}")
+        sys.exit(1)
+    git_hooks_dest = os.path.abspath(
+        os.path.join(current_script_dir, result.stdout.strip())
     )
 
     print("--- Git Hooks configuration for DocScript submodule ---")
@@ -28,11 +33,7 @@ def setup_hooks():
         print(f"Error: Hooks source folder not found at:\n   {hooks_source_dir}")
         sys.exit(1)
 
-    # Verify that the Git destination folder exists
-    if not os.path.exists(git_hooks_dest):
-        print(f"Error: Git destination folder not found at:\n   {git_hooks_dest}")
-        print("Ensure the submodule is initialized in the main project.")
-        sys.exit(1)
+    os.makedirs(git_hooks_dest, exist_ok=True)
 
     # Find all files in the source hooks/ folder
     hooks_to_install = [
@@ -51,8 +52,12 @@ def setup_hooks():
         dest_path = os.path.join(git_hooks_dest, hook_name)
 
         try:
-            # Copy the file, overwriting previous versions
-            shutil.copy2(source_path, dest_path)
+            # Copy the file, overwriting previous versions. Always with LF line
+            # endings: bash can't run a hook checked out with CRLF on Windows
+            with open(source_path, "rb") as source:
+                content = source.read().replace(b"\r\n", b"\n")
+            with open(dest_path, "wb") as dest:
+                dest.write(content)
             print(f"Copied: {hook_name}")
 
             # On Unix systems (Linux/macOS), Git requires hooks to be executable

@@ -1,19 +1,17 @@
 #!/bin/bash
+# Puts "[vX.Y.Z] " in front of the commit title, using the staged version.py.
+# A version tag already written by hand is replaced, so it can't disagree.
 
 COMMIT_MSG_FILE=$1
 VERSION_FILE="src/version.py"
 
-if [ -f "$VERSION_FILE" ]; then
-    VERSION=$(grep -oP '(?<=DOCSCRIPT_VERSION = ")[^"]+' "$VERSION_FILE")
+VERSION=$(git show ":$VERSION_FILE" 2>/dev/null |
+    sed -n 's/^DOCSCRIPT_VERSION = "\([^"]*\)".*/\1/p' | head -n 1)
+[ -n "$VERSION" ] || exit 0
 
-    # Legge il messaggio attuale (prima riga)
-    ORIGINAL_MSG=$(head -n 1 "$COMMIT_MSG_FILE")
+TITLE=$(head -n 1 "$COMMIT_MSG_FILE" |
+    sed -E 's/^(\[v?[0-9]+(\.[0-9]+)+\]|v[0-9]+(\.[0-9]+)+):?[[:space:]]*//')
 
-    # Evita doppio wrapping se già presente
-    if [[ "$ORIGINAL_MSG" != \[*\]* ]]; then
-        NEW_MSG="[v$VERSION] $ORIGINAL_MSG"
-
-        # Sovrascrive solo la prima riga
-        sed -i "1s/.*/$NEW_MSG/" "$COMMIT_MSG_FILE"
-    fi
-fi
+# printf and not sed: the title can contain any character (/, &, \)
+BODY=$(tail -n +2 "$COMMIT_MSG_FILE"; echo x)
+printf '[v%s] %s\n%s' "$VERSION" "$TITLE" "${BODY%x}" > "$COMMIT_MSG_FILE"
